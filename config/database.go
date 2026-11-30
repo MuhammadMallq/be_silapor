@@ -78,6 +78,7 @@ func ConnectDatabase() {
 		CHECK (role IN ('admin', 'petugas', 'mahasiswa', 'dosen', 'staff'));
 
 		ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255);
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS has_password BOOLEAN NOT NULL DEFAULT TRUE;
 	`)
 
 	// Migrasi untuk tabel baru Notifikasi secara manual karena AutoMigrate GORM bentrok dengan relasi users

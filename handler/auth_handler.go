@@ -4,9 +4,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -112,11 +115,12 @@ func Register(c *fiber.Ctx) error {
 	role := "mahasiswa"
 
 	user := model.User{
-		Nama:     req.Nama,
-		Username: req.Username,
-		Email:    req.Email,
-		Password: string(hashedPassword),
-		Role:     role,
+		Nama:        req.Nama,
+		Username:    req.Username,
+		Email:       req.Email,
+		Password:    string(hashedPassword),
+		HasPassword: true,
+		Role:        role,
 	}
 
 	if err := repository.CreateUser(&user); err != nil {
@@ -148,8 +152,8 @@ func Login(c *fiber.Ctx) error {
 		})
 	}
 
-	// Find user
-	user, err := repository.FindUserByUsername(req.Username)
+	// Find user by username or email (case-insensitive)
+	user, err := repository.FindUserByIdentifier(strings.TrimSpace(req.Username))
 	if err != nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
 			Message: "username atau password salah",
@@ -202,9 +206,9 @@ func ChangePassword(c *fiber.Ctx) error {
 		})
 	}
 
-	if req.OldPassword == "" || req.NewPassword == "" {
+	if req.NewPassword == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
-			Message: "password lama dan password baru wajib diisi",
+			Message: "password baru wajib diisi",
 		})
 	}
 
@@ -223,11 +227,19 @@ func ChangePassword(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify old password
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.OldPassword)); err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
-			Message: "password lama salah",
-		})
+	// Jika user sudah memiliki password manual, wajib verifikasi password lama.
+	// Jika has_password == false (akun baru daftar via Google), boleh langsung buat password baru.
+	if user.HasPassword {
+		if req.OldPassword == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+				Message: "password lama wajib diisi",
+			})
+		}
+		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.OldPassword)); err != nil {
+			return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
+				Message: "password lama salah",
+			})
+		}
 	}
 
 	// Hash new password
@@ -239,16 +251,52 @@ func ChangePassword(c *fiber.Ctx) error {
 		})
 	}
 
-	user.Password = string(hashedPassword)
-	if err := repository.UpdateUser(user); err != nil {
+	if err := repository.UpdateUserPassword(user.ID, string(hashedPassword)); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
 			Message: "gagal mengubah password",
 			Error:   err.Error(),
 		})
 	}
 
+	user.HasPassword = true
+
 	return c.JSON(model.Response{
-		Message: "password berhasil diubah",
+		Message: "password berhasil disimpan",
+		Data:    user,
+	})
+}
+
+// UpdateProfileName untuk mengubah nama profil pengguna (tersedia untuk semua role termasuk petugas dan pelapor)
+func UpdateProfileName(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uint)
+
+	var req model.UpdateProfileNameRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "payload tidak valid",
+			Error:   err.Error(),
+		})
+	}
+
+	req.Nama = strings.TrimSpace(req.Nama)
+	if req.Nama == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "nama tidak boleh kosong",
+		})
+	}
+
+	if err := repository.UpdateUserName(userID, req.Nama); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal mengupdate nama profil",
+			Error:   err.Error(),
+		})
+	}
+
+	user, _ := repository.FindUserByID(userID)
+
+	return c.JSON(model.Response{
+		Message: "Nama profil berhasil diperbarui",
+		Data:    user,
 	})
 }
 
@@ -511,5 +559,221 @@ func ResetPassword(c *fiber.Ctx) error {
 
 	return c.JSON(model.Response{
 		Message: "password berhasil direset! Silakan login dengan kata sandi baru Anda.",
+	})
+}
+
+// GoogleLogin menangani autentikasi login via Google
+func GoogleLogin(c *fiber.Ctx) error {
+	var req model.GoogleAuthRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "payload tidak valid",
+			Error:   err.Error(),
+		})
+	}
+
+	var email, nama string
+
+	// Jika ada ID Token Google asli, verifikasi ke endpoint resmi Google
+	if req.Token != "" && req.Token != "simulasi" {
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Get("https://oauth2.googleapis.com/tokeninfo?id_token=" + url.QueryEscape(req.Token))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
+				Message: "token Google tidak valid atau gagal diverifikasi",
+			})
+		}
+		defer resp.Body.Close()
+
+		var googlePayload struct {
+			Email string `json:"email"`
+			Name  string `json:"name"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&googlePayload); err != nil || googlePayload.Email == "" {
+			return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
+				Message: "gagal membaca profil dari token Google",
+			})
+		}
+		email = strings.TrimSpace(googlePayload.Email)
+		nama = strings.TrimSpace(googlePayload.Name)
+	} else if req.Email != "" {
+		// Mode Simulasi / Dev Testing
+		email = strings.TrimSpace(req.Email)
+		nama = strings.TrimSpace(req.Nama)
+		if nama == "" {
+			parts := strings.Split(email, "@")
+			nama = parts[0]
+		}
+	} else {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "token atau email Google wajib disertakan",
+		})
+	}
+
+	// Cari apakah user dengan email tersebut sudah terdaftar
+	user, _ := repository.FindUserByIdentifier(email)
+	if user == nil {
+		// Tentukan username: ambil nama pengguna (bukan email agar tidak kepanjangan)
+		candidateUsername := strings.TrimSpace(nama)
+		if candidateUsername == "" {
+			candidateUsername = strings.Split(email, "@")[0]
+		}
+
+		// Pastikan username unik di database
+		finalUsername := candidateUsername
+		counter := 1
+		for {
+			existing, _ := repository.FindUserByUsername(finalUsername)
+			if existing == nil {
+				break
+			}
+			counter++
+			finalUsername = fmt.Sprintf("%s%d", candidateUsername, counter)
+		}
+
+		// User belum ada -> Otomatis buat akun baru di database tanpa perlu ngetik apa pun!
+		// Password digenerate secara acak di server untuk menjaga integritas database
+		randomBytes := make([]byte, 16)
+		_, _ = rand.Read(randomBytes)
+		randomPassword := hex.EncodeToString(randomBytes) + "!Aa1"
+
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(randomPassword), bcrypt.DefaultCost)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+				Message: "gagal memproses akun Google baru",
+			})
+		}
+
+		newUser := model.User{
+			Nama:        nama,
+			Username:    finalUsername, // Mengambil nama pengguna agar username tidak kepanjangan
+			Email:       email,
+			Password:    string(hashedPassword),
+			HasPassword: false,
+			Role:        "mahasiswa",
+		}
+
+		if err := repository.CreateUser(&newUser); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+				Message: "gagal mendaftarkan akun Google baru",
+				Error:   err.Error(),
+			})
+		}
+		// Pastikan has_password tersimpan false (mengatasi default:true pada GORM saat Create)
+		_ = repository.UpdateUserHasPassword(newUser.ID, false)
+		newUser.HasPassword = false
+		user = &newUser
+	}
+
+	// Buat token JWT SiLapor dan langsung login (ZERO TYPING)
+	claims := jwt.MapClaims{
+		"user_id":  user.ID,
+		"username": user.Username,
+		"role":     user.Role,
+		"exp":      time.Now().Add(24 * time.Hour).Unix(),
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	secret := os.Getenv("JWT_SECRET")
+	tokenString, err := token.SignedString([]byte(secret))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal membuat token login",
+			Error:   err.Error(),
+		})
+	}
+
+	return c.JSON(model.Response{
+		Message: "login berhasil",
+		Data: fiber.Map{
+			"token": tokenString,
+			"user":  *user,
+		},
+	})
+}
+
+// GoogleCompleteRegister menyelesaikan pendaftaran user baru via Google dengan mengisi password manual
+func GoogleCompleteRegister(c *fiber.Ctx) error {
+	var req model.GoogleCompleteRegisterRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "payload tidak valid",
+			Error:   err.Error(),
+		})
+	}
+
+	req.Email = strings.TrimSpace(req.Email)
+	req.Nama = strings.TrimSpace(req.Nama)
+
+	if req.Email == "" || req.Nama == "" || req.Password == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "Nama, email, dan password wajib diisi",
+		})
+	}
+
+	// Validasi password kuat sesuai kriteria SiLapor
+	if err := ValidatePasswordComplexity(req.Password); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: err.Error(),
+		})
+	}
+
+	// Pastikan belum pernah terdaftar
+	existingUser, _ := repository.FindUserByIdentifier(req.Email)
+	if existingUser != nil {
+		return c.Status(fiber.StatusConflict).JSON(model.Response{
+			Message: "Akun dengan email ini sudah terdaftar. Silakan langsung login.",
+		})
+	}
+
+	// Hash password
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal memproses hash password",
+			Error:   err.Error(),
+		})
+	}
+
+	// Buat user baru: username mengambil nama pengguna, role default mahasiswa
+	user := model.User{
+		Nama:     req.Nama,
+		Username: req.Nama,
+		Email:    req.Email,
+		Password: string(hashedPassword),
+		Role:     "mahasiswa",
+	}
+
+	if err := repository.CreateUser(&user); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal membuat akun pengguna baru",
+			Error:   err.Error(),
+		})
+	}
+
+	// Generate JWT SiLapor
+	claims := jwt.MapClaims{
+		"user_id":  user.ID,
+		"username": user.Username,
+		"role":     user.Role,
+		"exp":      time.Now().Add(24 * time.Hour).Unix(),
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	secret := os.Getenv("JWT_SECRET")
+	tokenString, err := token.SignedString([]byte(secret))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal membuat token login",
+			Error:   err.Error(),
+		})
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(model.Response{
+		Message: "Pendaftaran berhasil, selamat datang di SiLapor!",
+		Data: fiber.Map{
+			"token": tokenString,
+			"user":  user,
+		},
 	})
 }
