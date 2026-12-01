@@ -54,8 +54,8 @@ func ConnectDatabase() {
 		log.Println("Kolom bukti_selesai sudah ada di tabel laporan.")
 	}
 
-    // Migrasi manual untuk kolom PetugasID, TenggatWaktu, Rating, Feedback
-    columnsToAdd := []string{"PetugasID", "TenggatWaktu", "Rating", "Feedback"}
+    // Migrasi manual untuk kolom PetugasID, TenggatWaktu, Rating, Feedback, AlasanPenolakan, BuktiPenolakan
+    columnsToAdd := []string{"PetugasID", "TenggatWaktu", "Rating", "Feedback", "AlasanPenolakan", "BuktiPenolakan"}
     for _, col := range columnsToAdd {
         if !DB.Migrator().HasColumn(&model.Laporan{}, col) {
             err = DB.Migrator().AddColumn(&model.Laporan{}, col)
@@ -67,6 +67,19 @@ func ConnectDatabase() {
         }
     }
 
+	// Update constraint status & role
+	DB.Exec(`
+		ALTER TABLE laporan DROP CONSTRAINT IF EXISTS laporan_status_check;
+		ALTER TABLE laporan ADD CONSTRAINT laporan_status_check 
+		CHECK (status IN ('ditinjau', 'diterima', 'diproses', 'selesai', 'ditolak', 'dilaporkan', 'ditugaskan', 'dikerjakan'));
+
+		ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+		ALTER TABLE users ADD CONSTRAINT users_role_check 
+		CHECK (role IN ('admin', 'petugas', 'mahasiswa', 'dosen', 'staff'));
+
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255);
+	`)
+
 	// Migrasi untuk tabel baru Notifikasi secara manual karena AutoMigrate GORM bentrok dengan relasi users
 	err = DB.Exec(`
 		CREATE TABLE IF NOT EXISTS notifikasi (
@@ -76,11 +89,20 @@ func ConnectDatabase() {
 			pesan TEXT NOT NULL,
 			is_read BOOLEAN DEFAULT FALSE,
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-		)
+		);
+
+		CREATE TABLE IF NOT EXISTS password_reset_tokens (
+			id SERIAL PRIMARY KEY,
+			user_id BIGINT NOT NULL,
+			token_hash VARCHAR(255) NOT NULL,
+			expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+			used BOOLEAN DEFAULT FALSE,
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
 	`).Error
 	
 	if err != nil {
-		log.Println("Peringatan: Gagal membuat tabel notifikasi:", err)
+		log.Println("Peringatan: Gagal membuat tabel notifikasi / password_reset_tokens:", err)
 	}
 
 	log.Println("Koneksi database berhasil.")
