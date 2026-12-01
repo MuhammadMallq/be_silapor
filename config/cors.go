@@ -13,6 +13,7 @@ var allowedOrigins = []string{
 	"http://localhost:5173",
 	"http://localhost:5174",
 	"https://fe-silapor.vercel.app",
+	"https://besilapor-production.up.railway.app",
 }
 
 // GetAllowedOrigins mengembalikan daftar origin yang diizinkan untuk mengakses API
