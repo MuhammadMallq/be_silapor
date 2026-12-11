@@ -30,7 +30,8 @@ func SetupRoutes(app *fiber.App) {
 	// ── Protected Routes (Semua role yang sudah login) ────────────────────────
 	protected := api.Group("/", middleware.JWTProtected())
 	protected.Put("/changepassword", handler.ChangePassword)   // Ganti password sendiri
-	protected.Put("/profile/email", handler.UpdateProfileEmail) // Update email pemulihan akun
+	protected.Put("/profile/email", handler.UpdateProfileEmail) // Kirim OTP verifikasi email pemulihan
+	protected.Post("/profile/email/verify", handler.VerifyProfileEmail) // Konfirmasi OTP & simpan email
 
 	// ── Kategori Routes ───────────────────────────────────────────────────────
 	api.Get("/kategori", middleware.JWTProtected(), handler.GetAllKategori)

@@ -1,12 +1,9 @@
 package handler
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/big"
+	"net/mail"
 	"os"
 	"regexp"
 	"strings"
@@ -252,7 +249,8 @@ func ChangePassword(c *fiber.Ctx) error {
 	})
 }
 
-// UpdateProfileEmail untuk menambahkan atau mengubah email pemulihan
+// UpdateProfileEmail meminta verifikasi email pemulihan: OTP dikirim ke email yang diisi,
+// dan email baru disimpan setelah OTP dikonfirmasi lewat VerifyProfileEmail
 func UpdateProfileEmail(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uint)
 
@@ -270,6 +268,23 @@ func UpdateProfileEmail(c *fiber.Ctx) error {
 			Message: "email tidak boleh kosong",
 		})
 	}
+	if addr, err := mail.ParseAddress(req.Email); err != nil || addr.Address != req.Email {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "format email tidak valid",
+		})
+	}
+
+	user, err := repository.FindUserByID(userID)
+	if err != nil || user == nil {
+		return c.Status(fiber.StatusNotFound).JSON(model.Response{
+			Message: "pengguna tidak ditemukan",
+		})
+	}
+	if user.EmailVerified && strings.EqualFold(user.Email, req.Email) {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "email ini sudah terverifikasi",
+		})
+	}
 
 	// Pastikan email belum dipakai akun lain
 	existingUser, _ := repository.FindUserByIdentifier(req.Email)
@@ -279,17 +294,79 @@ func UpdateProfileEmail(c *fiber.Ctx) error {
 		})
 	}
 
-	if err := repository.UpdateUserEmail(userID, req.Email); err != nil {
+	otp, wait, err := issueOTP(user, otpPurposeVerifyEmail, req.Email)
+	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
-			Message: "gagal mengupdate email pemulihan",
+			Message: "gagal membuat kode verifikasi",
+		})
+	}
+	if wait > 0 {
+		return c.Status(fiber.StatusTooManyRequests).JSON(model.Response{
+			Message: waitMessage(wait),
+		})
+	}
+
+	go func() {
+		_ = email.SendEmailVerificationOTP(req.Email, user.Nama, otp)
+	}()
+
+	return c.JSON(model.Response{
+		Message: fmt.Sprintf("Kode verifikasi telah dikirim ke %s. Masukkan kode tersebut untuk menyimpan email.", maskEmail(req.Email)),
+		Data: fiber.Map{
+			"email": maskEmail(req.Email),
+		},
+	})
+}
+
+// VerifyProfileEmail mengonfirmasi OTP verifikasi email lalu menyimpan email sebagai terverifikasi
+func VerifyProfileEmail(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uint)
+
+	var req model.VerifyEmailRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "payload tidak valid",
+			Error:   err.Error(),
+		})
+	}
+	req.OTP = strings.TrimSpace(req.OTP)
+	if req.OTP == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "kode verifikasi wajib diisi",
+		})
+	}
+
+	user, err := repository.FindUserByID(userID)
+	if err != nil || user == nil {
+		return c.Status(fiber.StatusNotFound).JSON(model.Response{
+			Message: "pengguna tidak ditemukan",
+		})
+	}
+
+	tok, status, msg := checkOTP(user, otpPurposeVerifyEmail, req.OTP)
+	if tok == nil {
+		return c.Status(status).JSON(model.Response{Message: msg})
+	}
+
+	// Cek ulang: email bisa saja sudah dipakai akun lain selama menunggu OTP
+	existingUser, _ := repository.FindUserByIdentifier(tok.Email)
+	if existingUser != nil && existingUser.ID != userID {
+		return c.Status(fiber.StatusConflict).JSON(model.Response{
+			Message: "email sudah digunakan oleh akun lain",
+		})
+	}
+
+	if err := repository.SetVerifiedEmail(userID, tok.Email); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal menyimpan email pemulihan",
 			Error:   err.Error(),
 		})
 	}
 
-	user, _ := repository.FindUserByID(userID)
+	user, _ = repository.FindUserByID(userID)
 
 	return c.JSON(model.Response{
-		Message: "email pemulihan berhasil diperbarui",
+		Message: "email pemulihan berhasil diverifikasi",
 		Data:    user,
 	})
 }
@@ -332,34 +409,22 @@ func ForgotPassword(c *fiber.Ctx) error {
 		})
 	}
 
-	// Batalkan token-token lama
-	_ = repository.InvalidateOldTokensForUser(user.ID)
+	// OTP hanya dikirim ke email yang sudah dibuktikan milik pengguna
+	if !user.EmailVerified {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "Email pemulihan Anda belum terverifikasi. Verifikasi email di halaman Profil atau hubungi Admin Kampus untuk melakukan reset password.",
+		})
+	}
 
-	// Buat 6-digit numeric OTP menggunakan crypto/rand
-	n, err := rand.Int(rand.Reader, big.NewInt(900000))
+	otp, wait, err := issueOTP(user, otpPurposeResetPassword, user.Email)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
 			Message: "gagal membuat kode OTP",
 		})
 	}
-	otp := fmt.Sprintf("%06d", n.Int64()+100000)
-
-	// Hash token OTP menggunakan SHA256
-	h := sha256.New()
-	h.Write([]byte(fmt.Sprintf("%s:%s", user.Username, otp)))
-	tokenHash := hex.EncodeToString(h.Sum(nil))
-
-	resetToken := model.PasswordResetToken{
-		UserID:    user.ID,
-		TokenHash: tokenHash,
-		ExpiresAt: time.Now().Add(15 * time.Minute),
-		Used:      false,
-	}
-
-	if err := repository.CreateResetToken(&resetToken); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
-			Message: "gagal menyimpan token reset password",
-			Error:   err.Error(),
+	if wait > 0 {
+		return c.Status(fiber.StatusTooManyRequests).JSON(model.Response{
+			Message: waitMessage(wait),
 		})
 	}
 
@@ -402,20 +467,9 @@ func VerifyOTP(c *fiber.Ctx) error {
 		})
 	}
 
-	// Hitung token hash
-	h := sha256.New()
-	h.Write([]byte(fmt.Sprintf("%s:%s", user.Username, req.OTP)))
-	tokenHash := hex.EncodeToString(h.Sum(nil))
-
-	tokenRecord, err := repository.FindValidResetToken(tokenHash)
-	if err != nil || tokenRecord == nil || tokenRecord.UserID != user.ID {
-		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
-			Message: "kode OTP salah atau sudah kedaluwarsa",
-		})
+	if tok, status, msg := checkOTP(user, otpPurposeResetPassword, req.OTP); tok == nil {
+		return c.Status(status).JSON(model.Response{Message: msg})
 	}
-
-	// Tandai token OTP ini sudah terpakai
-	_ = repository.MarkTokenAsUsed(tokenRecord.ID)
 
 	// Buat token sementara (JWT 15 menit) untuk melakukan reset password
 	claims := jwt.MapClaims{

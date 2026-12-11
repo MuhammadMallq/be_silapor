@@ -11,6 +11,21 @@ import (
 
 // SendOTP mengirimkan email berisikan kode OTP untuk pemulihan password
 func SendOTP(toEmail, toName, otp string) error {
+	return sendOTPMail(toEmail, toName, otp,
+		"Kode OTP Reset Password SiLapor",
+		"Reset Password Akun",
+		"Kami menerima permintaan untuk mereset kata sandi akun SiLapor Anda. Gunakan kode OTP berikut untuk melanjutkan:")
+}
+
+// SendEmailVerificationOTP mengirimkan kode OTP untuk membuktikan kepemilikan email pemulihan
+func SendEmailVerificationOTP(toEmail, toName, otp string) error {
+	return sendOTPMail(toEmail, toName, otp,
+		"Kode Verifikasi Email SiLapor",
+		"Verifikasi Email Pemulihan",
+		"Email ini didaftarkan sebagai email pemulihan akun SiLapor Anda. Masukkan kode berikut di halaman Profil untuk memverifikasinya:")
+}
+
+func sendOTPMail(toEmail, toName, otp, subject, heading, intro string) error {
 	smtpHost := os.Getenv("SMTP_HOST")
 	smtpPortStr := os.Getenv("SMTP_PORT")
 	smtpUser := os.Getenv("SMTP_USER")
@@ -23,7 +38,7 @@ func SendOTP(toEmail, toName, otp string) error {
 
 	// Jika kredensial SMTP belum diisi di .env, kita log kode OTP ke console untuk kemudahan pengujian
 	if smtpHost == "" || smtpUser == "" || smtpPass == "" {
-		log.Printf("[DEV EMAIL SIMULATOR] Pengiriman OTP ke %s (%s). KODE OTP: %s\n", toEmail, toName, otp)
+		log.Printf("[DEV EMAIL SIMULATOR] %s ke %s (%s). KODE OTP: %s\n", subject, toEmail, toName, otp)
 		return nil
 	}
 
@@ -35,7 +50,7 @@ func SendOTP(toEmail, toName, otp string) error {
 	m := gomail.NewMessage()
 	m.SetHeader("From", smtpFrom)
 	m.SetHeader("To", toEmail)
-	m.SetHeader("Subject", "Kode OTP Reset Password SiLapor")
+	m.SetHeader("Subject", subject)
 
 	htmlBody := fmt.Sprintf(`
 	<!DOCTYPE html>
@@ -55,9 +70,9 @@ func SendOTP(toEmail, toName, otp string) error {
 	<body>
 		<div class="container">
 			<div class="logo"><span class="si">Si</span><span class="lapor">Lapor</span></div>
-			<h2>Reset Password Akun</h2>
+			<h2>%s</h2>
 			<p>Halo <strong>%s</strong>,</p>
-			<p>Kami menerima permintaan untuk mereset kata sandi akun SiLapor Anda. Gunakan kode OTP berikut untuk melanjutkan:</p>
+			<p>%s</p>
 			<div class="otp-box">%s</div>
 			<p>Kode ini berlaku selama <strong>15 menit</strong>. Jangan bagikan kode ini kepada siapapun termasuk petugas kampus.</p>
 			<div class="footer">
@@ -66,7 +81,7 @@ func SendOTP(toEmail, toName, otp string) error {
 		</div>
 	</body>
 	</html>
-	`, toName, otp)
+	`, heading, toName, intro, otp)
 
 	m.SetBody("text/html", htmlBody)
 

@@ -55,7 +55,7 @@ func ConnectDatabase() {
 	}
 
     // Migrasi manual untuk kolom PetugasID, TenggatWaktu, Rating, Feedback, AlasanPenolakan, BuktiPenolakan
-    columnsToAdd := []string{"PetugasID", "TenggatWaktu", "Rating", "Feedback", "AlasanPenolakan", "BuktiPenolakan"}
+    columnsToAdd := []string{"PetugasID", "TenggatWaktu", "Rating", "Feedback", "AlasanPenolakan", "BuktiPenolakan", "EskalasiOtomatis"}
     for _, col := range columnsToAdd {
         if !DB.Migrator().HasColumn(&model.Laporan{}, col) {
             err = DB.Migrator().AddColumn(&model.Laporan{}, col)
@@ -103,6 +103,16 @@ func ConnectDatabase() {
 	
 	if err != nil {
 		log.Println("Peringatan: Gagal membuat tabel notifikasi / password_reset_tokens:", err)
+	}
+
+	// Kolom verifikasi email & batas percobaan OTP (dipisah agar kegagalan blok lain tidak membatalkannya)
+	if err := DB.Exec(`
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;
+		ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS attempts INT DEFAULT 0;
+		ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS purpose VARCHAR(20) DEFAULT 'reset_password';
+		ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS email VARCHAR(255);
+	`).Error; err != nil {
+		log.Println("Peringatan: Gagal menambahkan kolom verifikasi email / OTP:", err)
 	}
 
 	log.Println("Koneksi database berhasil.")

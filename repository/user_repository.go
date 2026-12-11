@@ -45,9 +45,10 @@ func UpdateUser(user *model.User) error {
 	return config.DB.Save(user).Error
 }
 
-// UpdateUserEmail mengupdate alamat email pengguna
-func UpdateUserEmail(userID uint, email string) error {
-	return config.DB.Model(&model.User{}).Where("id = ?", userID).Update("email", email).Error
+// SetVerifiedEmail menyimpan email pengguna yang sudah dibuktikan lewat OTP
+func SetVerifiedEmail(userID uint, email string) error {
+	return config.DB.Model(&model.User{}).Where("id = ?", userID).
+		Updates(map[string]interface{}{"email": email, "email_verified": true}).Error
 }
 
 // UpdateUserPassword mengupdate password pengguna

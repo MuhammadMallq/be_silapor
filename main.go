@@ -3,6 +3,7 @@ package main
 import (
 	"be_silapor/config"
 	_ "be_silapor/docs"
+	"be_silapor/pkg/scheduler"
 	"be_silapor/router"
 	"os"
 
@@ -39,8 +40,8 @@ func main() {
 	// Setup routes
 	router.SetupRoutes(app)
 
-	// Start SLA Escalation Scheduler (Dinonaktifkan atas permintaan user - eskalasi hanya manual oleh Admin)
-	// scheduler.StartEscalationScheduler()
+	// Eskalasi otomatis: laporan berprioritas normal yang melewati tenggat SLA dinaikkan menjadi tinggi
+	scheduler.StartEscalationScheduler()
 
 	// Gunakan PORT dari environment variable, default ke 3000 jika tidak ada
 	port := os.Getenv("PORT")
