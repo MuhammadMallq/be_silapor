@@ -2,11 +2,13 @@ package handler
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
+	"net/http"
+	"net/mail"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -112,11 +114,12 @@ func Register(c *fiber.Ctx) error {
 	role := "mahasiswa"
 
 	user := model.User{
-		Nama:     req.Nama,
-		Username: req.Username,
-		Email:    req.Email,
-		Password: string(hashedPassword),
-		Role:     role,
+		Nama:        req.Nama,
+		Username:    req.Username,
+		Email:       req.Email,
+		Password:    string(hashedPassword),
+		HasPassword: true,
+		Role:        role,
 	}
 
 	if err := repository.CreateUser(&user); err != nil {
@@ -148,8 +151,8 @@ func Login(c *fiber.Ctx) error {
 		})
 	}
 
-	// Find user
-	user, err := repository.FindUserByUsername(req.Username)
+	// Find user by username or email (case-insensitive)
+	user, err := repository.FindUserByIdentifier(strings.TrimSpace(req.Username))
 	if err != nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
 			Message: "username atau password salah",
@@ -202,9 +205,9 @@ func ChangePassword(c *fiber.Ctx) error {
 		})
 	}
 
-	if req.OldPassword == "" || req.NewPassword == "" {
+	if req.NewPassword == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
-			Message: "password lama dan password baru wajib diisi",
+			Message: "password baru wajib diisi",
 		})
 	}
 
@@ -223,11 +226,19 @@ func ChangePassword(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify old password
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.OldPassword)); err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
-			Message: "password lama salah",
-		})
+	// Jika user sudah memiliki password manual, wajib verifikasi password lama.
+	// Jika has_password == false (akun baru daftar via Google), boleh langsung buat password baru.
+	if user.HasPassword {
+		if req.OldPassword == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+				Message: "password lama wajib diisi",
+			})
+		}
+		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.OldPassword)); err != nil {
+			return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
+				Message: "password lama salah",
+			})
+		}
 	}
 
 	// Hash new password
@@ -239,20 +250,57 @@ func ChangePassword(c *fiber.Ctx) error {
 		})
 	}
 
-	user.Password = string(hashedPassword)
-	if err := repository.UpdateUser(user); err != nil {
+	if err := repository.UpdateUserPassword(user.ID, string(hashedPassword)); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
 			Message: "gagal mengubah password",
 			Error:   err.Error(),
 		})
 	}
 
+	user.HasPassword = true
+
 	return c.JSON(model.Response{
-		Message: "password berhasil diubah",
+		Message: "password berhasil disimpan",
+		Data:    user,
 	})
 }
 
-// UpdateProfileEmail untuk menambahkan atau mengubah email pemulihan
+// UpdateProfileName untuk mengubah nama profil pengguna (tersedia untuk semua role termasuk petugas dan pelapor)
+func UpdateProfileName(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uint)
+
+	var req model.UpdateProfileNameRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "payload tidak valid",
+			Error:   err.Error(),
+		})
+	}
+
+	req.Nama = strings.TrimSpace(req.Nama)
+	if req.Nama == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "nama tidak boleh kosong",
+		})
+	}
+
+	if err := repository.UpdateUserName(userID, req.Nama); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal mengupdate nama profil",
+			Error:   err.Error(),
+		})
+	}
+
+	user, _ := repository.FindUserByID(userID)
+
+	return c.JSON(model.Response{
+		Message: "Nama profil berhasil diperbarui",
+		Data:    user,
+	})
+}
+
+// UpdateProfileEmail meminta verifikasi email pemulihan: OTP dikirim ke email yang diisi,
+// dan email baru disimpan setelah OTP dikonfirmasi lewat VerifyProfileEmail
 func UpdateProfileEmail(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uint)
 
@@ -270,6 +318,23 @@ func UpdateProfileEmail(c *fiber.Ctx) error {
 			Message: "email tidak boleh kosong",
 		})
 	}
+	if addr, err := mail.ParseAddress(req.Email); err != nil || addr.Address != req.Email {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "format email tidak valid",
+		})
+	}
+
+	user, err := repository.FindUserByID(userID)
+	if err != nil || user == nil {
+		return c.Status(fiber.StatusNotFound).JSON(model.Response{
+			Message: "pengguna tidak ditemukan",
+		})
+	}
+	if user.EmailVerified && strings.EqualFold(user.Email, req.Email) {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "email ini sudah terverifikasi",
+		})
+	}
 
 	// Pastikan email belum dipakai akun lain
 	existingUser, _ := repository.FindUserByIdentifier(req.Email)
@@ -279,17 +344,79 @@ func UpdateProfileEmail(c *fiber.Ctx) error {
 		})
 	}
 
-	if err := repository.UpdateUserEmail(userID, req.Email); err != nil {
+	otp, wait, err := issueOTP(user, otpPurposeVerifyEmail, req.Email)
+	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
-			Message: "gagal mengupdate email pemulihan",
+			Message: "gagal membuat kode verifikasi",
+		})
+	}
+	if wait > 0 {
+		return c.Status(fiber.StatusTooManyRequests).JSON(model.Response{
+			Message: waitMessage(wait),
+		})
+	}
+
+	go func() {
+		_ = email.SendEmailVerificationOTP(req.Email, user.Nama, otp)
+	}()
+
+	return c.JSON(model.Response{
+		Message: fmt.Sprintf("Kode verifikasi telah dikirim ke %s. Masukkan kode tersebut untuk menyimpan email.", maskEmail(req.Email)),
+		Data: fiber.Map{
+			"email": maskEmail(req.Email),
+		},
+	})
+}
+
+// VerifyProfileEmail mengonfirmasi OTP verifikasi email lalu menyimpan email sebagai terverifikasi
+func VerifyProfileEmail(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uint)
+
+	var req model.VerifyEmailRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "payload tidak valid",
+			Error:   err.Error(),
+		})
+	}
+	req.OTP = strings.TrimSpace(req.OTP)
+	if req.OTP == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "kode verifikasi wajib diisi",
+		})
+	}
+
+	user, err := repository.FindUserByID(userID)
+	if err != nil || user == nil {
+		return c.Status(fiber.StatusNotFound).JSON(model.Response{
+			Message: "pengguna tidak ditemukan",
+		})
+	}
+
+	tok, status, msg := checkOTP(user, otpPurposeVerifyEmail, req.OTP)
+	if tok == nil {
+		return c.Status(status).JSON(model.Response{Message: msg})
+	}
+
+	// Cek ulang: email bisa saja sudah dipakai akun lain selama menunggu OTP
+	existingUser, _ := repository.FindUserByIdentifier(tok.Email)
+	if existingUser != nil && existingUser.ID != userID {
+		return c.Status(fiber.StatusConflict).JSON(model.Response{
+			Message: "email sudah digunakan oleh akun lain",
+		})
+	}
+
+	if err := repository.SetVerifiedEmail(userID, tok.Email); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal menyimpan email pemulihan",
 			Error:   err.Error(),
 		})
 	}
 
-	user, _ := repository.FindUserByID(userID)
+	user, _ = repository.FindUserByID(userID)
 
 	return c.JSON(model.Response{
-		Message: "email pemulihan berhasil diperbarui",
+		Message: "email pemulihan berhasil diverifikasi",
 		Data:    user,
 	})
 }
@@ -332,34 +459,22 @@ func ForgotPassword(c *fiber.Ctx) error {
 		})
 	}
 
-	// Batalkan token-token lama
-	_ = repository.InvalidateOldTokensForUser(user.ID)
+	// OTP hanya dikirim ke email yang sudah dibuktikan milik pengguna
+	if !user.EmailVerified {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "Email pemulihan Anda belum terverifikasi. Verifikasi email di halaman Profil atau hubungi Admin Kampus untuk melakukan reset password.",
+		})
+	}
 
-	// Buat 6-digit numeric OTP menggunakan crypto/rand
-	n, err := rand.Int(rand.Reader, big.NewInt(900000))
+	otp, wait, err := issueOTP(user, otpPurposeResetPassword, user.Email)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
 			Message: "gagal membuat kode OTP",
 		})
 	}
-	otp := fmt.Sprintf("%06d", n.Int64()+100000)
-
-	// Hash token OTP menggunakan SHA256
-	h := sha256.New()
-	h.Write([]byte(fmt.Sprintf("%s:%s", user.Username, otp)))
-	tokenHash := hex.EncodeToString(h.Sum(nil))
-
-	resetToken := model.PasswordResetToken{
-		UserID:    user.ID,
-		TokenHash: tokenHash,
-		ExpiresAt: time.Now().Add(15 * time.Minute),
-		Used:      false,
-	}
-
-	if err := repository.CreateResetToken(&resetToken); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
-			Message: "gagal menyimpan token reset password",
-			Error:   err.Error(),
+	if wait > 0 {
+		return c.Status(fiber.StatusTooManyRequests).JSON(model.Response{
+			Message: waitMessage(wait),
 		})
 	}
 
@@ -402,20 +517,9 @@ func VerifyOTP(c *fiber.Ctx) error {
 		})
 	}
 
-	// Hitung token hash
-	h := sha256.New()
-	h.Write([]byte(fmt.Sprintf("%s:%s", user.Username, req.OTP)))
-	tokenHash := hex.EncodeToString(h.Sum(nil))
-
-	tokenRecord, err := repository.FindValidResetToken(tokenHash)
-	if err != nil || tokenRecord == nil || tokenRecord.UserID != user.ID {
-		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
-			Message: "kode OTP salah atau sudah kedaluwarsa",
-		})
+	if tok, status, msg := checkOTP(user, otpPurposeResetPassword, req.OTP); tok == nil {
+		return c.Status(status).JSON(model.Response{Message: msg})
 	}
-
-	// Tandai token OTP ini sudah terpakai
-	_ = repository.MarkTokenAsUsed(tokenRecord.ID)
 
 	// Buat token sementara (JWT 15 menit) untuk melakukan reset password
 	claims := jwt.MapClaims{
@@ -511,5 +615,149 @@ func ResetPassword(c *fiber.Ctx) error {
 
 	return c.JSON(model.Response{
 		Message: "password berhasil direset! Silakan login dengan kata sandi baru Anda.",
+	})
+}
+
+// GoogleLogin menangani autentikasi login via Google
+func GoogleLogin(c *fiber.Ctx) error {
+	var req model.GoogleAuthRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+			Message: "payload tidak valid",
+			Error:   err.Error(),
+		})
+	}
+
+	var email, nama string
+	emailVerified := false // hanya true jika email dibuktikan oleh Google
+
+	// Mode Simulasi (login tanpa token Google) HANYA aktif jika GOOGLE_LOGIN_SIMULASI=true di .env lokal.
+	// Jangan pernah memasang variabel ini di Railway: tanpa token, email dari request langsung dipercaya.
+	if req.Token == "" && req.Email != "" && os.Getenv("GOOGLE_LOGIN_SIMULASI") == "true" {
+		email = strings.TrimSpace(req.Email)
+		nama = strings.TrimSpace(req.Nama)
+	} else {
+		if req.Token == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(model.Response{
+				Message: "token Google wajib disertakan",
+			})
+		}
+
+		// Verifikasi access token ke Google; email diambil dari jawaban Google, bukan dari request
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Get("https://oauth2.googleapis.com/tokeninfo?access_token=" + url.QueryEscape(req.Token))
+		if err != nil {
+			return c.Status(fiber.StatusBadGateway).JSON(model.Response{
+				Message: "gagal menghubungi server Google",
+			})
+		}
+		defer resp.Body.Close()
+
+		var info struct {
+			Aud           string `json:"aud"`
+			Email         string `json:"email"`
+			EmailVerified string `json:"email_verified"`
+		}
+		// aud harus sama dengan client ID SiLapor agar token milik aplikasi lain ditolak
+		clientID := os.Getenv("GOOGLE_CLIENT_ID")
+		if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&info) != nil ||
+			clientID == "" || info.Aud != clientID || info.Email == "" || info.EmailVerified != "true" {
+			return c.Status(fiber.StatusUnauthorized).JSON(model.Response{
+				Message: "token Google tidak valid atau gagal diverifikasi",
+			})
+		}
+		email = strings.TrimSpace(info.Email)
+		nama = strings.TrimSpace(req.Nama) // hanya nama tampilan, tidak dipakai untuk otentikasi
+		emailVerified = true
+	}
+	if nama == "" {
+		nama = strings.Split(email, "@")[0]
+	}
+
+	// Cari apakah user dengan email tersebut sudah terdaftar
+	user, _ := repository.FindUserByIdentifier(email)
+	if user == nil {
+		// Tentukan username: ambil nama pengguna (bukan email agar tidak kepanjangan)
+		candidateUsername := strings.TrimSpace(nama)
+		if candidateUsername == "" {
+			candidateUsername = strings.Split(email, "@")[0]
+		}
+
+		// Pastikan username unik di database
+		finalUsername := candidateUsername
+		counter := 1
+		for {
+			existing, _ := repository.FindUserByUsername(finalUsername)
+			if existing == nil {
+				break
+			}
+			counter++
+			finalUsername = fmt.Sprintf("%s%d", candidateUsername, counter)
+		}
+
+		// User belum ada -> Otomatis buat akun baru di database tanpa perlu ngetik apa pun!
+		// Password digenerate secara acak di server untuk menjaga integritas database
+		randomBytes := make([]byte, 16)
+		_, _ = rand.Read(randomBytes)
+		randomPassword := hex.EncodeToString(randomBytes) + "!Aa1"
+
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(randomPassword), bcrypt.DefaultCost)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+				Message: "gagal memproses akun Google baru",
+			})
+		}
+
+		newUser := model.User{
+			Nama:          nama,
+			Username:      finalUsername, // Mengambil nama pengguna agar username tidak kepanjangan
+			Email:         email,
+			Password:      string(hashedPassword),
+			HasPassword:   false,
+			EmailVerified: emailVerified,
+			Role:          "mahasiswa",
+		}
+
+		if err := repository.CreateUser(&newUser); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+				Message: "gagal mendaftarkan akun Google baru",
+				Error:   err.Error(),
+			})
+		}
+		// Pastikan has_password tersimpan false (mengatasi default:true pada GORM saat Create)
+		_ = repository.UpdateUserHasPassword(newUser.ID, false)
+		newUser.HasPassword = false
+		user = &newUser
+	} else if emailVerified && !user.EmailVerified && strings.EqualFold(user.Email, email) {
+		// Google sudah membuktikan email ini milik pengguna, jadi tandai terverifikasi agar lupa password bisa dipakai
+		if err := repository.SetVerifiedEmail(user.ID, user.Email); err == nil {
+			user.EmailVerified = true
+		}
+	}
+
+	// Buat token JWT SiLapor dan langsung login (ZERO TYPING)
+	claims := jwt.MapClaims{
+		"user_id":  user.ID,
+		"username": user.Username,
+		"role":     user.Role,
+		"exp":      time.Now().Add(24 * time.Hour).Unix(),
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	secret := os.Getenv("JWT_SECRET")
+	tokenString, err := token.SignedString([]byte(secret))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "gagal membuat token login",
+			Error:   err.Error(),
+		})
+	}
+
+	return c.JSON(model.Response{
+		Message: "login berhasil",
+		Data: fiber.Map{
+			"token": tokenString,
+			"user":  *user,
+		},
 	})
 }

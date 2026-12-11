@@ -3,6 +3,7 @@ package main
 import (
 	"be_silapor/config"
 	_ "be_silapor/docs"
+	"be_silapor/pkg/scheduler"
 	"be_silapor/router"
 	"os"
 
@@ -15,7 +16,7 @@ import (
 // @version 1.0
 // @description ## Sistem Pengaduan & Tracking Fasilitas Kampus
 // @description Aplikasi ini mengelola seluruh siklus pengaduan kerusakan fasilitas, mulai dari pelaporan oleh mahasiswa, penugasan dan pengerjaan oleh teknisi (petugas), hingga evaluasi dan pemantauan oleh Admin.
-// @description 
+// @description
 // @description **Perhatian Keamanan**: API ini diperuntukkan bagi penggunaan internal aplikasi SiLapor. Beberapa *endpoint* manajemen administratif bersifat tertutup dan sengaja tidak diekspos di dalam dokumentasi publik ini demi keamanan.
 // @contact.name Tim Pengembang SiLapor
 // @BasePath /
@@ -39,8 +40,8 @@ func main() {
 	// Setup routes
 	router.SetupRoutes(app)
 
-	// Start SLA Escalation Scheduler (Dinonaktifkan atas permintaan user - eskalasi hanya manual oleh Admin)
-	// scheduler.StartEscalationScheduler()
+	// Eskalasi otomatis: laporan berprioritas normal yang melewati tenggat SLA dinaikkan menjadi tinggi
+	scheduler.StartEscalationScheduler()
 
 	// Gunakan PORT dari environment variable, default ke 3000 jika tidak ada
 	port := os.Getenv("PORT")
