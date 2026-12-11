@@ -20,10 +20,10 @@ func FindUserByUsername(username string) (*model.User, error) {
 	return &user, nil
 }
 
-// FindUserByIdentifier mencari user berdasarkan username atau email
+// FindUserByIdentifier mencari user berdasarkan username atau email (case-insensitive)
 func FindUserByIdentifier(identifier string) (*model.User, error) {
 	var user model.User
-	err := config.DB.Where("username = ? OR (email = ? AND email != '')", identifier, identifier).First(&user).Error
+	err := config.DB.Where("LOWER(username) = LOWER(?) OR (LOWER(email) = LOWER(?) AND email != '')", identifier, identifier).First(&user).Error
 	if err != nil {
 		return nil, err
 	}
@@ -45,14 +45,27 @@ func UpdateUser(user *model.User) error {
 	return config.DB.Save(user).Error
 }
 
+// UpdateUserName mengupdate nama lengkap pengguna
+func UpdateUserName(userID uint, nama string) error {
+	return config.DB.Model(&model.User{}).Where("id = ?", userID).Update("nama", nama).Error
+}
+
 // UpdateUserEmail mengupdate alamat email pengguna
 func UpdateUserEmail(userID uint, email string) error {
 	return config.DB.Model(&model.User{}).Where("id = ?", userID).Update("email", email).Error
 }
 
-// UpdateUserPassword mengupdate password pengguna
+// UpdateUserPassword mengupdate password pengguna dan menandai has_password = true
 func UpdateUserPassword(userID uint, hashedPassword string) error {
-	return config.DB.Model(&model.User{}).Where("id = ?", userID).Update("password", hashedPassword).Error
+	return config.DB.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]interface{}{
+		"password":     hashedPassword,
+		"has_password": true,
+	}).Error
+}
+
+// UpdateUserHasPassword mengatur status apakah pengguna sudah pernah menyetel password manual
+func UpdateUserHasPassword(userID uint, hasPassword bool) error {
+	return config.DB.Model(&model.User{}).Where("id = ?", userID).Update("has_password", hasPassword).Error
 }
 
 // FindAllUsers mengambil semua user dari database

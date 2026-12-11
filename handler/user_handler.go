@@ -99,11 +99,12 @@ func CreateUserByAdmin(c *fiber.Ctx) error {
 	}
 
 	user := model.User{
-		Nama:     req.Nama,
-		Username: req.Username,
-		Email:    req.Email,
-		Password: string(hashedPassword),
-		Role:     req.Role,
+		Nama:        req.Nama,
+		Username:    req.Username,
+		Email:       req.Email,
+		Password:    string(hashedPassword),
+		HasPassword: true,
+		Role:        req.Role,
 	}
 
 	if err := repository.CreateUser(&user); err != nil {

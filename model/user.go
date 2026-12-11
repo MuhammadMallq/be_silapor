@@ -5,13 +5,14 @@ import "time"
 // User merepresentasikan tabel "users" di database
 // Menyimpan data akun pengguna: mahasiswa, dosen, staff, petugas, dan admin
 type User struct {
-	ID        uint      `json:"id" gorm:"primaryKey"`
-	Nama      string    `json:"nama" gorm:"not null"`
-	Username  string    `json:"username" gorm:"uniqueIndex;not null"`   // Harus unik, tidak boleh sama
-	Email     string    `json:"email" gorm:"index"`                     // Opsional / nullable untuk pemulihan password
-	Password  string    `json:"-" gorm:"not null"`                      // json:"-" berarti password TIDAK dikirim ke response
-	Role      string    `json:"role" gorm:"not null;default:mahasiswa"` // nilai: mahasiswa / dosen / staff / petugas / admin
-	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`       // Diisi otomatis saat data dibuat
+	ID          uint      `json:"id" gorm:"primaryKey"`
+	Nama        string    `json:"nama" gorm:"not null"`
+	Username    string    `json:"username" gorm:"uniqueIndex;not null"`   // Harus unik, tidak boleh sama
+	Email       string    `json:"email" gorm:"index"`                     // Opsional / nullable untuk pemulihan password
+	Password    string    `json:"-" gorm:"not null"`                      // json:"-" berarti password TIDAK dikirim ke response
+	HasPassword bool      `json:"has_password" gorm:"not null;default:true"` // false jika baru login via Google dan belum set password manual
+	Role        string    `json:"role" gorm:"not null;default:mahasiswa"` // nilai: mahasiswa / dosen / staff / petugas / admin
+	CreatedAt   time.Time `json:"created_at" gorm:"autoCreateTime"`       // Diisi otomatis saat data dibuat
 
 	// Relasi: User (Petugas) bisa memegang beberapa kategori (opsional, untuk preload di GetAllUsers)
 	KategoriFasilitas []KategoriFasilitas `json:"kategori_fasilitas,omitempty" gorm:"foreignKey:PetugasID"`
@@ -57,7 +58,7 @@ type LoginResponse struct {
 
 // ChangePasswordRequest adalah body JSON untuk endpoint PUT /changepassword
 type ChangePasswordRequest struct {
-	OldPassword string `json:"old_password" validate:"required"`
+	OldPassword string `json:"old_password"` // Wajib jika user.HasPassword == true
 	NewPassword string `json:"new_password" validate:"required,min=8"`
 }
 
@@ -83,7 +84,26 @@ type UpdateProfileRequest struct {
 	Email string `json:"email" validate:"required,email"`
 }
 
+// UpdateProfileNameRequest untuk update nama pengguna di Profil
+type UpdateProfileNameRequest struct {
+	Nama string `json:"nama" validate:"required"`
+}
+
 // AdminResetPasswordRequest untuk admin mereset password pengguna secara manual
 type AdminResetPasswordRequest struct {
 	NewPassword string `json:"new_password" validate:"required,min=8"`
+}
+
+// GoogleAuthRequest menerima ID Token atau data akun Google
+type GoogleAuthRequest struct {
+	Token string `json:"token"`
+	Email string `json:"email,omitempty"`
+	Nama  string `json:"nama,omitempty"`
+}
+
+// GoogleCompleteRegisterRequest untuk menyelesaikan registrasi user baru via Google
+type GoogleCompleteRegisterRequest struct {
+	Email    string `json:"email" validate:"required,email"`
+	Nama     string `json:"nama" validate:"required"`
+	Password string `json:"password" validate:"required,min=8"`
 }
