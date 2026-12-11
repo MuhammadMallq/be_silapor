@@ -23,6 +23,7 @@ type Laporan struct {
 	Feedback        string     `json:"feedback"`
 	AlasanPenolakan string     `json:"alasan_penolakan"` // Alasan jika ditolak oleh admin
 	BuktiPenolakan  string     `json:"bukti_penolakan"`  // Bukti foto jika ditolak oleh admin
+	EskalasiOtomatis bool      `json:"eskalasi_otomatis" gorm:"default:false"` // true jika prioritas pernah dinaikkan otomatis karena lewat SLA
 
 	// Relasi: laporan dimiliki oleh satu pelapor dan satu kategori
 	Pelapor  *User              `json:"pelapor,omitempty" gorm:"foreignKey:PelaporID"`

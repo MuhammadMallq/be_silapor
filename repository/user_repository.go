@@ -55,6 +55,12 @@ func UpdateUserEmail(userID uint, email string) error {
 	return config.DB.Model(&model.User{}).Where("id = ?", userID).Update("email", email).Error
 }
 
+// SetVerifiedEmail menyimpan email pengguna yang sudah dibuktikan lewat OTP
+func SetVerifiedEmail(userID uint, email string) error {
+	return config.DB.Model(&model.User{}).Where("id = ?", userID).
+		Updates(map[string]interface{}{"email": email, "email_verified": true}).Error
+}
+
 // UpdateUserPassword mengupdate password pengguna dan menandai has_password = true
 func UpdateUserPassword(userID uint, hashedPassword string) error {
 	return config.DB.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]interface{}{

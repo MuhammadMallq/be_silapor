@@ -87,6 +87,23 @@ func FindLaporanWithFilter(filter LaporanFilter) ([]model.Laporan, error) {
 	return laporans, err
 }
 
+// EscalateOverdueLaporan menaikkan prioritas laporan normal yang melewati tenggat SLA menjadi tinggi.
+// Rumus tenggat sama dengan filter "terlambat". Tiap laporan hanya dieskalasi otomatis sekali,
+// sehingga jika admin menurunkannya kembali ke normal, keputusan admin tetap dipakai.
+func EscalateOverdueLaporan() ([]model.Laporan, error) {
+	var escalated []model.Laporan
+	err := config.DB.Raw(`
+		UPDATE laporan l SET prioritas = 'tinggi', eskalasi_otomatis = TRUE
+		FROM kategori_fasilitas k
+		WHERE k.id = l.kategori_id
+		  AND l.prioritas = 'normal' AND l.eskalasi_otomatis = FALSE
+		  AND l.status NOT IN ('selesai', 'ditolak')
+		  AND ((l.tenggat_waktu IS NOT NULL AND l.tenggat_waktu < NOW())
+		    OR (l.tenggat_waktu IS NULL AND l.tanggal_lapor + COALESCE(k.sla_jam, 48) * INTERVAL '1 hour' < NOW()))
+		RETURNING l.id, l.status, l.petugas_id, l.lokasi, l.deskripsi`).Scan(&escalated).Error
+	return escalated, err
+}
+
 // FindLaporanByPelaporID mengambil laporan milik satu mahasiswa/dosen/staff
 func FindLaporanByPelaporID(pelaporID uint) ([]model.Laporan, error) {
 	var laporans []model.Laporan
