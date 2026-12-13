@@ -1,10 +1,17 @@
 package email
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"html"
+	"io"
 	"log"
+	"net/http"
+	"net/mail"
 	"os"
 	"strconv"
+	"time"
 
 	"gopkg.in/gomail.v2"
 )
@@ -31,26 +38,17 @@ func sendOTPMail(toEmail, toName, otp, subject, heading, intro string) error {
 	smtpUser := os.Getenv("SMTP_USER")
 	smtpPass := os.Getenv("SMTP_PASS")
 	smtpFrom := os.Getenv("SMTP_FROM")
+	brevoKey := os.Getenv("BREVO_API_KEY")
 
 	if smtpFrom == "" {
 		smtpFrom = "SiLapor Kampus <no-reply@silapor.ac.id>"
 	}
 
-	// Jika kredensial SMTP belum diisi di .env, kita log kode OTP ke console untuk kemudahan pengujian
-	if smtpHost == "" || smtpUser == "" || smtpPass == "" {
+	// Mode pengembangan: tanpa Brevo maupun SMTP, OTP hanya dicatat ke log server
+	if brevoKey == "" && (smtpHost == "" || smtpUser == "" || smtpPass == "") {
 		log.Printf("[DEV EMAIL SIMULATOR] %s ke %s (%s). KODE OTP: %s\n", subject, toEmail, toName, otp)
 		return nil
 	}
-
-	port := 587
-	if p, err := strconv.Atoi(smtpPortStr); err == nil && p > 0 {
-		port = p
-	}
-
-	m := gomail.NewMessage()
-	m.SetHeader("From", smtpFrom)
-	m.SetHeader("To", toEmail)
-	m.SetHeader("Subject", subject)
 
 	htmlBody := fmt.Sprintf(`
 	<!DOCTYPE html>
@@ -81,16 +79,79 @@ func sendOTPMail(toEmail, toName, otp, subject, heading, intro string) error {
 		</div>
 	</body>
 	</html>
-	`, heading, toName, intro, otp)
+	`, heading, html.EscapeString(toName), intro, otp)
 
-	m.SetBody("text/html", htmlBody)
-
-	d := gomail.NewDialer(smtpHost, port, smtpUser, smtpPass)
-	if err := d.DialAndSend(m); err != nil {
-		log.Printf("Peringatan: Gagal mengirim email via SMTP (%v). Mencatat OTP ke log: %s\n", err, otp)
-		// Kita tidak memblokir flow jika SMTP sedang terkendala, OTP tetap tercatat di log server
-		return nil
+	var err error
+	if brevoKey != "" {
+		// Brevo lewat HTTPS (port 443): dipakai di Railway karena port SMTP keluar diblokir
+		err = sendViaBrevo(brevoKey, smtpFrom, toEmail, toName, subject, htmlBody)
+	} else {
+		port := 587
+		if p, perr := strconv.Atoi(smtpPortStr); perr == nil && p > 0 {
+			port = p
+		}
+		m := gomail.NewMessage()
+		m.SetHeader("From", smtpFrom)
+		m.SetHeader("To", toEmail)
+		m.SetHeader("Subject", subject)
+		m.SetBody("text/html", htmlBody)
+		err = gomail.NewDialer(smtpHost, port, smtpUser, smtpPass).DialAndSend(m)
 	}
 
+	if err != nil {
+		// Kode OTP sengaja tidak ikut dicatat agar tidak bocor lewat log server
+		log.Printf("Peringatan: Gagal mengirim email %q ke %s: %v\n", subject, toEmail, err)
+		return err
+	}
+	return nil
+}
+
+// brevoURL dapat diganti saat pengujian
+var brevoURL = "https://api.brevo.com/v3/smtp/email"
+
+type brevoContact struct {
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email"`
+}
+
+// sendViaBrevo mengirim email transaksional lewat API HTTP Brevo
+func sendViaBrevo(apiKey, from, toEmail, toName, subject, htmlBody string) error {
+	sender := brevoContact{Name: "SiLapor", Email: from}
+	if addr, err := mail.ParseAddress(from); err == nil {
+		sender.Email = addr.Address
+		if addr.Name != "" {
+			sender.Name = addr.Name
+		}
+	}
+
+	payload, err := json.Marshal(map[string]any{
+		"sender":      sender,
+		"to":          []brevoContact{{Name: toName, Email: toEmail}},
+		"subject":     subject,
+		"htmlContent": htmlBody,
+	})
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, brevoURL, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("api-key", apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("brevo menolak permintaan (HTTP %d): %s", resp.StatusCode, bytes.TrimSpace(detail))
+	}
 	return nil
 }

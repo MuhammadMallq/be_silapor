@@ -36,6 +36,13 @@ type DashboardResponse struct {
 }
 
 // GetAdminDashboard godoc
+// @Summary Statistik Dashboard Admin
+// @Description Rekap laporan: total, belum selesai, terlambat, prioritas tinggi, per kategori, per peran pelapor
+// @Tags Dashboard
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} model.Response{data=handler.DashboardResponse}
+// @Router /api/dashboard/admin [get]
 func GetAdminDashboard(c *fiber.Ctx) error {
 	var resp DashboardResponse
 

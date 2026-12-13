@@ -59,6 +59,16 @@ func maskEmail(em string) string {
 }
 
 // Register godoc
+// @Summary Register user baru
+// @Description Mendaftarkan akun pelapor baru (role selalu mahasiswa)
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body model.RegisterRequest true "Request body"
+// @Success 201 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 409 {object} model.Response
+// @Router /api/register [post]
 func Register(c *fiber.Ctx) error {
 	var req model.RegisterRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -136,6 +146,16 @@ func Register(c *fiber.Ctx) error {
 }
 
 // Login godoc
+// @Summary Login user
+// @Description Login dengan username/email dan password, mengembalikan JWT token
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body model.LoginRequest true "Request body"
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 401 {object} model.Response
+// @Router /api/login [post]
 func Login(c *fiber.Ctx) error {
 	var req model.LoginRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -194,6 +214,17 @@ func Login(c *fiber.Ctx) error {
 }
 
 // ChangePassword godoc
+// @Summary Ubah password
+// @Description Mengubah password user yang sedang login
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body model.ChangePasswordRequest true "Request body"
+// @Security BearerAuth
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 401 {object} model.Response
+// @Router /api/changepassword [put]
 func ChangePassword(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uint)
 
@@ -266,6 +297,18 @@ func ChangePassword(c *fiber.Ctx) error {
 }
 
 // UpdateProfileName untuk mengubah nama profil pengguna (tersedia untuk semua role termasuk petugas dan pelapor)
+// UpdateProfileName godoc
+// @Summary Ubah nama profil
+// @Description Mengubah nama user yang sedang login
+// @Tags Profil
+// @Accept json
+// @Produce json
+// @Param body body model.UpdateProfileNameRequest true "Request body"
+// @Security BearerAuth
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 401 {object} model.Response
+// @Router /api/profile/name [put]
 func UpdateProfileName(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uint)
 
@@ -301,6 +344,19 @@ func UpdateProfileName(c *fiber.Ctx) error {
 
 // UpdateProfileEmail meminta verifikasi email pemulihan: OTP dikirim ke email yang diisi,
 // dan email baru disimpan setelah OTP dikonfirmasi lewat VerifyProfileEmail
+// UpdateProfileEmail godoc
+// @Summary Kirim OTP verifikasi email
+// @Description Mengirim OTP ke email pemulihan baru sebelum email disimpan
+// @Tags Profil
+// @Accept json
+// @Produce json
+// @Param body body model.UpdateProfileRequest true "Request body"
+// @Security BearerAuth
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 409 {object} model.Response
+// @Failure 429 {object} model.Response
+// @Router /api/profile/email [put]
 func UpdateProfileEmail(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uint)
 
@@ -369,6 +425,18 @@ func UpdateProfileEmail(c *fiber.Ctx) error {
 }
 
 // VerifyProfileEmail mengonfirmasi OTP verifikasi email lalu menyimpan email sebagai terverifikasi
+// VerifyProfileEmail godoc
+// @Summary Verifikasi email pemulihan
+// @Description Memverifikasi OTP lalu menyimpan email pemulihan
+// @Tags Profil
+// @Accept json
+// @Produce json
+// @Param body body model.VerifyEmailRequest true "Request body"
+// @Security BearerAuth
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 429 {object} model.Response
+// @Router /api/profile/email/verify [post]
 func VerifyProfileEmail(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uint)
 
@@ -422,6 +490,19 @@ func VerifyProfileEmail(c *fiber.Ctx) error {
 }
 
 // ForgotPassword mengawali proses reset password dengan verifikasi dan pengiriman OTP
+// ForgotPassword godoc
+// @Summary Lupa password: minta OTP
+// @Description Mengirim OTP reset password ke email terverifikasi (tidak berlaku untuk akun admin)
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body model.ForgotPasswordRequest true "Request body"
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 403 {object} model.Response
+// @Failure 404 {object} model.Response
+// @Failure 429 {object} model.Response
+// @Router /api/forgot-password [post]
 func ForgotPassword(c *fiber.Ctx) error {
 	var req model.ForgotPasswordRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -448,7 +529,7 @@ func ForgotPassword(c *fiber.Ctx) error {
 	// Admin dikecualikan dari fitur lupa password via email
 	if user.Role == "admin" {
 		return c.Status(fiber.StatusForbidden).JSON(model.Response{
-			Message: "Akun Admin tidak dapat menggunakan fitur lupa password via email. Silakan hubungi superadmin.",
+			Message: "Akun Admin tidak dapat menggunakan fitur lupa password via email. Silakan hubungi Admin Kampus.",
 		})
 	}
 
@@ -492,6 +573,17 @@ func ForgotPassword(c *fiber.Ctx) error {
 }
 
 // VerifyOTP memverifikasi kecocokan OTP dan mengembalikan token sementara untuk reset password
+// VerifyOTP godoc
+// @Summary Lupa password: verifikasi OTP
+// @Description Memverifikasi OTP dan mengembalikan reset_token berlaku 15 menit
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body model.VerifyOTPRequest true "Request body"
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 429 {object} model.Response
+// @Router /api/verify-otp [post]
 func VerifyOTP(c *fiber.Ctx) error {
 	var req model.VerifyOTPRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -546,6 +638,17 @@ func VerifyOTP(c *fiber.Ctx) error {
 }
 
 // ResetPassword mereset password baru menggunakan reset token yang sudah terverifikasi
+// ResetPassword godoc
+// @Summary Lupa password: simpan password baru
+// @Description Menyimpan password baru menggunakan reset_token
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body model.ResetPasswordRequest true "Request body"
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 401 {object} model.Response
+// @Router /api/reset-password [post]
 func ResetPassword(c *fiber.Ctx) error {
 	var req model.ResetPasswordRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -619,6 +722,17 @@ func ResetPassword(c *fiber.Ctx) error {
 }
 
 // GoogleLogin menangani autentikasi login via Google
+// GoogleLogin godoc
+// @Summary Login dengan Google
+// @Description Memverifikasi access token Google (tokeninfo) lalu login atau membuat akun mahasiswa
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body model.GoogleAuthRequest true "Request body"
+// @Success 200 {object} model.Response
+// @Failure 400 {object} model.Response
+// @Failure 401 {object} model.Response
+// @Router /api/auth/google [post]
 func GoogleLogin(c *fiber.Ctx) error {
 	var req model.GoogleAuthRequest
 	if err := c.BodyParser(&req); err != nil {
