@@ -1,7 +1,7 @@
 {
     "swagger": "2.0",
     "info": {
-        "description": "## Sistem Pengaduan & Tracking Fasilitas Kampus\nAplikasi ini mengelola seluruh siklus pengaduan kerusakan fasilitas, mulai dari pelaporan oleh mahasiswa, penugasan dan pengerjaan oleh teknisi (petugas), hingga evaluasi dan pemantauan oleh Admin.\n\n**Perhatian Keamanan**: API ini diperuntukkan bagi penggunaan internal aplikasi SiLapor. Beberapa *endpoint* manajemen administratif bersifat tertutup dan sengaja tidak diekspos di dalam dokumentasi publik ini demi keamanan.",
+        "description": "## Sistem Pengaduan \u0026 Tracking Fasilitas Kampus\nAplikasi ini mengelola seluruh siklus pengaduan kerusakan fasilitas, mulai dari pelaporan oleh mahasiswa, penugasan dan pengerjaan oleh teknisi (petugas), hingga evaluasi dan pemantauan oleh Admin.\n\n**Perhatian Keamanan**: API ini diperuntukkan bagi penggunaan internal aplikasi SiLapor. Beberapa *endpoint* manajemen administratif bersifat tertutup dan sengaja tidak diekspos di dalam dokumentasi publik ini demi keamanan.",
         "title": "SiLapor API",
         "contact": {
             "name": "Tim Pengembang SiLapor"
@@ -10,6 +10,52 @@
     },
     "basePath": "/",
     "paths": {
+        "/api/auth/google": {
+            "post": {
+                "description": "Memverifikasi access token Google (tokeninfo) lalu login atau membuat akun mahasiswa",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Login dengan Google",
+                "parameters": [
+                    {
+                        "description": "Request body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.GoogleAuthRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/api/changepassword": {
             "put": {
                 "security": [
@@ -30,7 +76,7 @@
                 "summary": "Ubah password",
                 "parameters": [
                     {
-                        "description": "Data password",
+                        "description": "Request body",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -68,7 +114,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Mengambil rekapitulasi data statistik laporan (total, belum selesai, terlambat, eskalasi prioritas tinggi) dan statistik per kategori",
+                "description": "Rekap laporan: total, belum selesai, terlambat, prioritas tinggi, per kategori, per peran pelapor",
                 "produces": [
                     "application/json"
                 ],
@@ -93,6 +139,64 @@
                                     }
                                 }
                             ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/forgot-password": {
+            "post": {
+                "description": "Mengirim OTP reset password ke email terverifikasi (tidak berlaku untuk akun admin)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Lupa password: minta OTP",
+                "parameters": [
+                    {
+                        "description": "Request body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.ForgotPasswordRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
                         }
                     }
                 }
@@ -269,7 +373,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Mengambil daftar laporan sesuai role user (bisa difilter berdasarkan id, status, kategori, prioritas, dll)",
+                "description": "Mengambil daftar laporan sesuai role user",
                 "produces": [
                     "application/json"
                 ],
@@ -284,51 +388,7 @@
                             "$ref": "#/definitions/model.Response"
                         }
                     }
-                },
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Filter berdasarkan ID laporan spesifik",
-                        "name": "id",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Filter status (ditinjau/diterima/diproses/selesai/ditolak/aktif)",
-                        "name": "status",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Filter berdasarkan ID kategori",
-                        "name": "kategori_id",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Filter prioritas (rendah/normal/tinggi)",
-                        "name": "prioritas",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Filter role pelapor (mahasiswa/dosen/staff)",
-                        "name": "role_pelapor",
-                        "in": "query"
-                    },
-                    {
-                        "type": "boolean",
-                        "description": "Hanya tampilkan laporan yang melewati SLA",
-                        "name": "terlambat",
-                        "in": "query"
-                    },
-                    {
-                        "type": "boolean",
-                        "description": "Filter riwayat (true = selesai/ditolak, false = aktif)",
-                        "name": "riwayat",
-                        "in": "query"
-                    }
-                ]
+                }
             },
             "post": {
                 "security": [
@@ -555,7 +615,7 @@
                         "required": true
                     },
                     {
-                        "description": "Data rating & feedback",
+                        "description": "Data rating \u0026 feedback",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -690,7 +750,7 @@
         },
         "/api/login": {
             "post": {
-                "description": "Login dan mendapatkan JWT token",
+                "description": "Login dengan username/email dan password, mengembalikan JWT token",
                 "consumes": [
                     "application/json"
                 ],
@@ -703,7 +763,7 @@
                 "summary": "Login user",
                 "parameters": [
                     {
-                        "description": "Data login",
+                        "description": "Request body",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -818,9 +878,168 @@
                 }
             }
         },
+        "/api/profile/email": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Mengirim OTP ke email pemulihan baru sebelum email disimpan",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profil"
+                ],
+                "summary": "Kirim OTP verifikasi email",
+                "parameters": [
+                    {
+                        "description": "Request body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.UpdateProfileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/profile/email/verify": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Memverifikasi OTP lalu menyimpan email pemulihan",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profil"
+                ],
+                "summary": "Verifikasi email pemulihan",
+                "parameters": [
+                    {
+                        "description": "Request body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.VerifyEmailRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/profile/name": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Mengubah nama user yang sedang login",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profil"
+                ],
+                "summary": "Ubah nama profil",
+                "parameters": [
+                    {
+                        "description": "Request body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.UpdateProfileNameRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/api/register": {
             "post": {
-                "description": "Mendaftarkan user baru ke sistem",
+                "description": "Mendaftarkan akun pelapor baru (role selalu mahasiswa)",
                 "consumes": [
                     "application/json"
                 ],
@@ -833,7 +1052,7 @@
                 "summary": "Register user baru",
                 "parameters": [
                     {
-                        "description": "Data registrasi",
+                        "description": "Request body",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -863,6 +1082,98 @@
                     }
                 }
             }
+        },
+        "/api/reset-password": {
+            "post": {
+                "description": "Menyimpan password baru menggunakan reset_token",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Lupa password: simpan password baru",
+                "parameters": [
+                    {
+                        "description": "Request body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.ResetPasswordRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/verify-otp": {
+            "post": {
+                "description": "Memverifikasi OTP dan mengembalikan reset_token berlaku 15 menit",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Lupa password: verifikasi OTP",
+                "parameters": [
+                    {
+                        "description": "Request body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.VerifyOTPRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -871,6 +1182,9 @@
             "properties": {
                 "fill": {
                     "type": "string"
+                },
+                "id": {
+                    "type": "integer"
                 },
                 "name": {
                     "type": "string"
@@ -885,6 +1199,9 @@
             "properties": {
                 "belum_selesai": {
                     "type": "integer"
+                },
+                "by_pelapor_role": {
+                    "$ref": "#/definitions/handler.RoleStat"
                 },
                 "category_stats": {
                     "type": "array",
@@ -910,10 +1227,30 @@
                 "terlambat": {
                     "type": "integer"
                 },
+                "total_ditolak": {
+                    "type": "integer"
+                },
                 "total_laporan": {
                     "type": "integer"
                 },
                 "total_pengguna": {
+                    "type": "integer"
+                },
+                "total_selesai": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.RoleStat": {
+            "type": "object",
+            "properties": {
+                "dosen": {
+                    "type": "integer"
+                },
+                "mahasiswa": {
+                    "type": "integer"
+                },
+                "staff": {
                     "type": "integer"
                 }
             }
@@ -938,15 +1275,41 @@
         "model.ChangePasswordRequest": {
             "type": "object",
             "required": [
-                "new_password",
-                "old_password"
+                "new_password"
             ],
             "properties": {
                 "new_password": {
                     "type": "string",
-                    "minLength": 6
+                    "minLength": 8
                 },
                 "old_password": {
+                    "description": "Wajib jika user.HasPassword == true",
+                    "type": "string"
+                }
+            }
+        },
+        "model.ForgotPasswordRequest": {
+            "type": "object",
+            "required": [
+                "identifier"
+            ],
+            "properties": {
+                "identifier": {
+                    "description": "Username atau Email",
+                    "type": "string"
+                }
+            }
+        },
+        "model.GoogleAuthRequest": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "nama": {
+                    "type": "string"
+                },
+                "token": {
                     "type": "string"
                 }
             }
@@ -1001,6 +1364,14 @@
         "model.Laporan": {
             "type": "object",
             "properties": {
+                "alasan_penolakan": {
+                    "description": "Alasan jika ditolak oleh admin",
+                    "type": "string"
+                },
+                "bukti_penolakan": {
+                    "description": "Bukti foto jika ditolak oleh admin",
+                    "type": "string"
+                },
                 "bukti_selesai": {
                     "description": "Bukti foto setelah dikerjakan petugas",
                     "type": "string"
@@ -1008,6 +1379,10 @@
                 "deskripsi": {
                     "description": "Penjelasan detail kerusakan",
                     "type": "string"
+                },
+                "eskalasi_otomatis": {
+                    "description": "true jika prioritas pernah dinaikkan otomatis karena lewat SLA",
+                    "type": "boolean"
                 },
                 "feedback": {
                     "type": "string"
@@ -1057,7 +1432,7 @@
                     "type": "integer"
                 },
                 "status": {
-                    "description": "dilaporkan/ditugaskan/dikerjakan/selesai",
+                    "description": "ditinjau/diterima/diproses/selesai/ditolak",
                     "type": "string"
                 },
                 "tanggal_lapor": {
@@ -1113,18 +1488,38 @@
                 "username"
             ],
             "properties": {
+                "email": {
+                    "description": "Opsional",
+                    "type": "string"
+                },
                 "nama": {
                     "type": "string"
                 },
                 "password": {
                     "type": "string",
-                    "minLength": 6
+                    "minLength": 8
                 },
                 "role": {
-                    "description": "Opsional: mahasiswa (default) / petugas / admin",
+                    "description": "Opsional: mahasiswa (default) / dosen / staff / petugas / admin",
                     "type": "string"
                 },
                 "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ResetPasswordRequest": {
+            "type": "object",
+            "required": [
+                "new_password",
+                "reset_token"
+            ],
+            "properties": {
+                "new_password": {
+                    "type": "string",
+                    "minLength": 8
+                },
+                "reset_token": {
                     "type": "string"
                 }
             }
@@ -1143,12 +1538,46 @@
                 }
             }
         },
+        "model.UpdateProfileNameRequest": {
+            "type": "object",
+            "required": [
+                "nama"
+            ],
+            "properties": {
+                "nama": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.UpdateProfileRequest": {
+            "type": "object",
+            "required": [
+                "email"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string"
+                }
+            }
+        },
         "model.User": {
             "type": "object",
             "properties": {
                 "created_at": {
                     "description": "Diisi otomatis saat data dibuat",
                     "type": "string"
+                },
+                "email": {
+                    "description": "Opsional / nullable untuk pemulihan password",
+                    "type": "string"
+                },
+                "email_verified": {
+                    "description": "true setelah email dibuktikan lewat OTP",
+                    "type": "boolean"
+                },
+                "has_password": {
+                    "description": "false jika baru login via Google dan belum set password manual",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "integer"
@@ -1164,7 +1593,7 @@
                     "type": "string"
                 },
                 "role": {
-                    "description": "nilai: mahasiswa / petugas / admin",
+                    "description": "nilai: mahasiswa / dosen / staff / petugas / admin",
                     "type": "string"
                 },
                 "username": {
@@ -1172,11 +1601,37 @@
                     "type": "string"
                 }
             }
+        },
+        "model.VerifyEmailRequest": {
+            "type": "object",
+            "required": [
+                "otp"
+            ],
+            "properties": {
+                "otp": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.VerifyOTPRequest": {
+            "type": "object",
+            "required": [
+                "identifier",
+                "otp"
+            ],
+            "properties": {
+                "identifier": {
+                    "type": "string"
+                },
+                "otp": {
+                    "type": "string"
+                }
+            }
         }
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "Masukkan token JWT Anda dengan format: **Bearer &lt;token&gt;**",
+            "description": "Masukkan token JWT Anda dengan format: **Bearer \u0026lt;token\u0026gt;**",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

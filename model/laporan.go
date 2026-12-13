@@ -6,24 +6,24 @@ import "time"
 // Menyimpan setiap pengaduan kerusakan fasilitas yang dikirim mahasiswa
 type Laporan struct {
 	ID             uint       `json:"id" gorm:"primaryKey"`
-	PelaporID      uint       `json:"pelapor_id" gorm:"not null"`               // ID mahasiswa yang membuat laporan
-	KategoriID     uint       `json:"kategori_id" gorm:"not null"`              // ID kategori fasilitas yang dilaporkan
-	Lokasi         string     `json:"lokasi" gorm:"not null"`                   // Lokasi kerusakan (misal: "Gedung A Lantai 2")
-	Deskripsi      string     `json:"deskripsi" gorm:"not null"`                // Penjelasan detail kerusakan
-	FotoURL        string     `json:"foto_url"`                                 // Link foto kerusakan (opsional)
-	Status         string     `json:"status" gorm:"not null;default:ditinjau"`  // ditinjau/diterima/diproses/selesai/ditolak
-	Prioritas      string     `json:"prioritas" gorm:"not null;default:normal"` // normal / tinggi (naik otomatis jika lewat SLA)
-	TanggalLapor   time.Time  `json:"tanggal_lapor" gorm:"autoCreateTime"`      // Diisi otomatis saat laporan dibuat
-	TanggalSelesai *time.Time `json:"tanggal_selesai"`                          // Diisi saat status berubah menjadi "selesai"
-	BuktiSelesai   string     `json:"bukti_selesai"`                            // Bukti foto setelah dikerjakan petugas
+	PelaporID      uint       `json:"pelapor_id" gorm:"not null;index"`              // ID mahasiswa yang membuat laporan
+	KategoriID     uint       `json:"kategori_id" gorm:"not null;index"`             // ID kategori fasilitas yang dilaporkan
+	Lokasi         string     `json:"lokasi" gorm:"not null"`                        // Lokasi kerusakan (misal: "Gedung A Lantai 2")
+	Deskripsi      string     `json:"deskripsi" gorm:"not null"`                     // Penjelasan detail kerusakan
+	FotoURL        string     `json:"foto_url"`                                      // Link foto kerusakan (opsional)
+	Status         string     `json:"status" gorm:"not null;default:ditinjau;index"` // ditinjau/diterima/diproses/selesai/ditolak
+	Prioritas      string     `json:"prioritas" gorm:"not null;default:normal"`      // normal / tinggi (naik otomatis jika lewat SLA)
+	TanggalLapor   time.Time  `json:"tanggal_lapor" gorm:"autoCreateTime;index"`     // Diisi otomatis saat laporan dibuat
+	TanggalSelesai *time.Time `json:"tanggal_selesai"`                               // Diisi saat status berubah menjadi "selesai"
+	BuktiSelesai   string     `json:"bukti_selesai"`                                 // Bukti foto setelah dikerjakan petugas
 
-	PetugasID       *uint      `json:"petugas_id"`    // ID Petugas spesifik yang ditugaskan admin
-	TenggatWaktu    *time.Time `json:"tenggat_waktu"` // Tenggat waktu spesifik dari admin
-	Rating          int        `json:"rating" gorm:"default:0"`
-	Feedback        string     `json:"feedback"`
-	AlasanPenolakan string     `json:"alasan_penolakan"` // Alasan jika ditolak oleh admin
-	BuktiPenolakan  string     `json:"bukti_penolakan"`  // Bukti foto jika ditolak oleh admin
-	EskalasiOtomatis bool      `json:"eskalasi_otomatis" gorm:"default:false"` // true jika prioritas pernah dinaikkan otomatis karena lewat SLA
+	PetugasID        *uint      `json:"petugas_id" gorm:"index"` // ID Petugas spesifik yang ditugaskan admin
+	TenggatWaktu     *time.Time `json:"tenggat_waktu"`           // Tenggat waktu spesifik dari admin
+	Rating           int        `json:"rating" gorm:"default:0"`
+	Feedback         string     `json:"feedback"`
+	AlasanPenolakan  string     `json:"alasan_penolakan"`                       // Alasan jika ditolak oleh admin
+	BuktiPenolakan   string     `json:"bukti_penolakan"`                        // Bukti foto jika ditolak oleh admin
+	EskalasiOtomatis bool       `json:"eskalasi_otomatis" gorm:"default:false"` // true jika prioritas pernah dinaikkan otomatis karena lewat SLA
 
 	// Relasi: laporan dimiliki oleh satu pelapor dan satu kategori
 	Pelapor  *User              `json:"pelapor,omitempty" gorm:"foreignKey:PelaporID"`

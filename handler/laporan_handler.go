@@ -80,6 +80,15 @@ func handleUploadError(c *fiber.Ctx, err error, defaultMsg string) error {
 	})
 }
 
+// bolehLihatLaporan: pelapor (mahasiswa/dosen/staff) hanya boleh melihat laporannya sendiri;
+// petugas dan admin boleh melihat semua laporan.
+func bolehLihatLaporan(role string, userID uint, laporan *model.Laporan) bool {
+	if role == "mahasiswa" || role == "dosen" || role == "staff" {
+		return laporan.PelaporID == userID
+	}
+	return true
+}
+
 // getTargetPetugasID returns assigned Petugas ID, falling back to Category's Petugas ID
 func getTargetPetugasID(laporan *model.Laporan) *uint {
 	if laporan == nil {
@@ -233,10 +242,7 @@ func GetLaporanByID(c *fiber.Ctx) error {
 	}
 
 	// Authorization check
-	userID := c.Locals("user_id").(uint)
-	role := c.Locals("role").(string)
-
-	if (role == "mahasiswa" || role == "dosen" || role == "staff") && laporan.PelaporID != userID {
+	if !bolehLihatLaporan(c.Locals("role").(string), c.Locals("user_id").(uint), laporan) {
 		return c.Status(fiber.StatusForbidden).JSON(model.Response{
 			Message: "Akses ditolak: Anda tidak memiliki akses ke laporan ini",
 		})
@@ -575,11 +581,17 @@ func GetRiwayatLaporan(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify laporan exists
-	if _, err := repository.FindLaporanByID(id); err != nil {
+	laporan, err := repository.FindLaporanByID(id)
+	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(model.Response{
 			Message: "laporan tidak ditemukan",
 			Error:   err.Error(),
+		})
+	}
+
+	if !bolehLihatLaporan(c.Locals("role").(string), c.Locals("user_id").(uint), laporan) {
+		return c.Status(fiber.StatusForbidden).JSON(model.Response{
+			Message: "Akses ditolak: Anda tidak memiliki akses ke laporan ini",
 		})
 	}
 

@@ -4,6 +4,8 @@ definitions:
     properties:
       fill:
         type: string
+      id:
+        type: integer
       name:
         type: string
       value:
@@ -13,6 +15,8 @@ definitions:
     properties:
       belum_selesai:
         type: integer
+      by_pelapor_role:
+        $ref: '#/definitions/handler.RoleStat'
       category_stats:
         items:
           $ref: '#/definitions/handler.CategoryStat'
@@ -29,9 +33,22 @@ definitions:
         type: array
       terlambat:
         type: integer
+      total_ditolak:
+        type: integer
       total_laporan:
         type: integer
       total_pengguna:
+        type: integer
+      total_selesai:
+        type: integer
+    type: object
+  handler.RoleStat:
+    properties:
+      dosen:
+        type: integer
+      mahasiswa:
+        type: integer
+      staff:
         type: integer
     type: object
   model.AdminUpdateLaporanRequest:
@@ -48,13 +65,30 @@ definitions:
   model.ChangePasswordRequest:
     properties:
       new_password:
-        minLength: 6
+        minLength: 8
         type: string
       old_password:
+        description: Wajib jika user.HasPassword == true
         type: string
     required:
     - new_password
-    - old_password
+    type: object
+  model.ForgotPasswordRequest:
+    properties:
+      identifier:
+        description: Username atau Email
+        type: string
+    required:
+    - identifier
+    type: object
+  model.GoogleAuthRequest:
+    properties:
+      email:
+        type: string
+      nama:
+        type: string
+      token:
+        type: string
     type: object
   model.KategoriFasilitas:
     properties:
@@ -91,12 +125,21 @@ definitions:
     type: object
   model.Laporan:
     properties:
+      alasan_penolakan:
+        description: Alasan jika ditolak oleh admin
+        type: string
+      bukti_penolakan:
+        description: Bukti foto jika ditolak oleh admin
+        type: string
       bukti_selesai:
         description: Bukti foto setelah dikerjakan petugas
         type: string
       deskripsi:
         description: Penjelasan detail kerusakan
         type: string
+      eskalasi_otomatis:
+        description: true jika prioritas pernah dinaikkan otomatis karena lewat SLA
+        type: boolean
       feedback:
         type: string
       foto_url:
@@ -130,7 +173,7 @@ definitions:
       rating:
         type: integer
       status:
-        description: dilaporkan/ditugaskan/dikerjakan/selesai
+        description: ditinjau/diterima/diproses/selesai/ditolak
         type: string
       tanggal_lapor:
         description: Diisi otomatis saat laporan dibuat
@@ -165,13 +208,16 @@ definitions:
     type: object
   model.RegisterRequest:
     properties:
+      email:
+        description: Opsional
+        type: string
       nama:
         type: string
       password:
-        minLength: 6
+        minLength: 8
         type: string
       role:
-        description: 'Opsional: mahasiswa (default) / petugas / admin'
+        description: 'Opsional: mahasiswa (default) / dosen / staff / petugas / admin'
         type: string
       username:
         type: string
@@ -179,6 +225,17 @@ definitions:
     - nama
     - password
     - username
+    type: object
+  model.ResetPasswordRequest:
+    properties:
+      new_password:
+        minLength: 8
+        type: string
+      reset_token:
+        type: string
+    required:
+    - new_password
+    - reset_token
     type: object
   model.Response:
     properties:
@@ -190,11 +247,34 @@ definitions:
         example: Detail pesan dari server
         type: string
     type: object
+  model.UpdateProfileNameRequest:
+    properties:
+      nama:
+        type: string
+    required:
+    - nama
+    type: object
+  model.UpdateProfileRequest:
+    properties:
+      email:
+        type: string
+    required:
+    - email
+    type: object
   model.User:
     properties:
       created_at:
         description: Diisi otomatis saat data dibuat
         type: string
+      email:
+        description: Opsional / nullable untuk pemulihan password
+        type: string
+      email_verified:
+        description: true setelah email dibuktikan lewat OTP
+        type: boolean
+      has_password:
+        description: false jika baru login via Google dan belum set password manual
+        type: boolean
       id:
         type: integer
       kategori_fasilitas:
@@ -206,11 +286,28 @@ definitions:
       nama:
         type: string
       role:
-        description: 'nilai: mahasiswa / petugas / admin'
+        description: 'nilai: mahasiswa / dosen / staff / petugas / admin'
         type: string
       username:
         description: Harus unik, tidak boleh sama
         type: string
+    type: object
+  model.VerifyEmailRequest:
+    properties:
+      otp:
+        type: string
+    required:
+    - otp
+    type: object
+  model.VerifyOTPRequest:
+    properties:
+      identifier:
+        type: string
+      otp:
+        type: string
+    required:
+    - identifier
+    - otp
     type: object
 info:
   contact:
@@ -223,13 +320,44 @@ info:
   title: SiLapor API
   version: "1.0"
 paths:
+  /api/auth/google:
+    post:
+      consumes:
+      - application/json
+      description: Memverifikasi access token Google (tokeninfo) lalu login atau membuat
+        akun mahasiswa
+      parameters:
+      - description: Request body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.GoogleAuthRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Login dengan Google
+      tags:
+      - Auth
   /api/changepassword:
     put:
       consumes:
       - application/json
       description: Mengubah password user yang sedang login
       parameters:
-      - description: Data password
+      - description: Request body
         in: body
         name: body
         required: true
@@ -257,8 +385,8 @@ paths:
       - Auth
   /api/dashboard/admin:
     get:
-      description: Mengambil rekapitulasi data statistik laporan (total, belum selesai,
-        terlambat, eskalasi prioritas tinggi) dan statistik per kategori
+      description: 'Rekap laporan: total, belum selesai, terlambat, prioritas tinggi,
+        per kategori, per peran pelapor'
       produces:
       - application/json
       responses:
@@ -276,6 +404,45 @@ paths:
       summary: Statistik Dashboard Admin
       tags:
       - Dashboard
+  /api/forgot-password:
+    post:
+      consumes:
+      - application/json
+      description: Mengirim OTP reset password ke email terverifikasi (tidak berlaku
+        untuk akun admin)
+      parameters:
+      - description: Request body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.ForgotPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.Response'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: 'Lupa password: minta OTP'
+      tags:
+      - Auth
   /api/kategori:
     get:
       description: Mengambil semua kategori fasilitas
@@ -628,9 +795,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Login dan mendapatkan JWT token
+      description: Login dengan username/email dan password, mengembalikan JWT token
       parameters:
-      - description: Data login
+      - description: Request body
         in: body
         name: body
         required: true
@@ -705,13 +872,113 @@ paths:
       summary: Tandai semua notifikasi dibaca
       tags:
       - Notifikasi
+  /api/profile/email:
+    put:
+      consumes:
+      - application/json
+      description: Mengirim OTP ke email pemulihan baru sebelum email disimpan
+      parameters:
+      - description: Request body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateProfileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.Response'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.Response'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/model.Response'
+      security:
+      - BearerAuth: []
+      summary: Kirim OTP verifikasi email
+      tags:
+      - Profil
+  /api/profile/email/verify:
+    post:
+      consumes:
+      - application/json
+      description: Memverifikasi OTP lalu menyimpan email pemulihan
+      parameters:
+      - description: Request body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.VerifyEmailRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.Response'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/model.Response'
+      security:
+      - BearerAuth: []
+      summary: Verifikasi email pemulihan
+      tags:
+      - Profil
+  /api/profile/name:
+    put:
+      consumes:
+      - application/json
+      description: Mengubah nama user yang sedang login
+      parameters:
+      - description: Request body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateProfileNameRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+      security:
+      - BearerAuth: []
+      summary: Ubah nama profil
+      tags:
+      - Profil
   /api/register:
     post:
       consumes:
       - application/json
-      description: Mendaftarkan user baru ke sistem
+      description: Mendaftarkan akun pelapor baru (role selalu mahasiswa)
       parameters:
-      - description: Data registrasi
+      - description: Request body
         in: body
         name: body
         required: true
@@ -733,6 +1000,66 @@ paths:
           schema:
             $ref: '#/definitions/model.Response'
       summary: Register user baru
+      tags:
+      - Auth
+  /api/reset-password:
+    post:
+      consumes:
+      - application/json
+      description: Menyimpan password baru menggunakan reset_token
+      parameters:
+      - description: Request body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.ResetPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: 'Lupa password: simpan password baru'
+      tags:
+      - Auth
+  /api/verify-otp:
+    post:
+      consumes:
+      - application/json
+      description: Memverifikasi OTP dan mengembalikan reset_token berlaku 15 menit
+      parameters:
+      - description: Request body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.VerifyOTPRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.Response'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: 'Lupa password: verifikasi OTP'
       tags:
       - Auth
 securityDefinitions:
