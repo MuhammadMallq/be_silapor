@@ -14,6 +14,7 @@ var allowedOrigins = []string{
 	"http://localhost:5174",
 	"https://fe-silapor.vercel.app",
 	"https://besilapor-production.up.railway.app",
+	"https://silapor.bva.my.id",
 }
 
 // GetAllowedOrigins mengembalikan daftar origin yang diizinkan untuk mengakses API
