@@ -30,6 +30,16 @@ func FindUserByIdentifier(identifier string) (*model.User, error) {
 	return &user, nil
 }
 
+// FindUserByEmail mencari user hanya berdasarkan email (case-insensitive), tidak mencocokkan username
+func FindUserByEmail(email string) (*model.User, error) {
+	var user model.User
+	err := config.DB.Where("LOWER(email) = LOWER(?)", email).First(&user).Error
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
 // FindUserByID mencari satu user berdasarkan ID-nya
 func FindUserByID(id uint) (*model.User, error) {
 	var user model.User
@@ -67,11 +77,6 @@ func UpdateUserPassword(userID uint, hashedPassword string) error {
 		"password":     hashedPassword,
 		"has_password": true,
 	}).Error
-}
-
-// UpdateUserHasPassword mengatur status apakah pengguna sudah pernah menyetel password manual
-func UpdateUserHasPassword(userID uint, hasPassword bool) error {
-	return config.DB.Model(&model.User{}).Where("id = ?", userID).Update("has_password", hasPassword).Error
 }
 
 // FindAllUsers mengambil semua user dari database
