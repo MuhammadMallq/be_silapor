@@ -19,7 +19,7 @@ const docTemplate = `{
     "paths": {
         "/api/auth/google": {
             "post": {
-                "description": "Memverifikasi access token Google (tokeninfo) lalu login atau membuat akun mahasiswa",
+                "description": "Memverifikasi access token Google (tokeninfo) lalu login ke akun dengan email tersebut; email yang belum terdaftar ditolak",
                 "consumes": [
                     "application/json"
                 ],
@@ -56,6 +56,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/model.Response"
                         }
@@ -1311,9 +1317,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "email": {
-                    "type": "string"
-                },
-                "nama": {
                     "type": "string"
                 },
                 "token": {

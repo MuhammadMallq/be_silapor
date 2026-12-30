@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +19,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // ValidatePasswordComplexity memastikan password memenuhi kriteria kuat:
@@ -724,7 +723,7 @@ func ResetPassword(c *fiber.Ctx) error {
 // GoogleLogin menangani autentikasi login via Google
 // GoogleLogin godoc
 // @Summary Login dengan Google
-// @Description Memverifikasi access token Google (tokeninfo) lalu login atau membuat akun mahasiswa
+// @Description Memverifikasi access token Google (tokeninfo) lalu login ke akun dengan email tersebut; email yang belum terdaftar ditolak
 // @Tags Auth
 // @Accept json
 // @Produce json
@@ -732,6 +731,7 @@ func ResetPassword(c *fiber.Ctx) error {
 // @Success 200 {object} model.Response
 // @Failure 400 {object} model.Response
 // @Failure 401 {object} model.Response
+// @Failure 403 {object} model.Response
 // @Router /api/auth/google [post]
 func GoogleLogin(c *fiber.Ctx) error {
 	var req model.GoogleAuthRequest
@@ -742,14 +742,13 @@ func GoogleLogin(c *fiber.Ctx) error {
 		})
 	}
 
-	var email, nama string
+	var email string
 	emailVerified := false // hanya true jika email dibuktikan oleh Google
 
 	// Mode Simulasi (login tanpa token Google) HANYA aktif jika GOOGLE_LOGIN_SIMULASI=true di .env lokal.
 	// Jangan pernah memasang variabel ini di Railway: tanpa token, email dari request langsung dipercaya.
 	if req.Token == "" && req.Email != "" && os.Getenv("GOOGLE_LOGIN_SIMULASI") == "true" {
 		email = strings.TrimSpace(req.Email)
-		nama = strings.TrimSpace(req.Nama)
 	} else {
 		if req.Token == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(model.Response{
@@ -781,68 +780,23 @@ func GoogleLogin(c *fiber.Ctx) error {
 			})
 		}
 		email = strings.TrimSpace(info.Email)
-		nama = strings.TrimSpace(req.Nama) // hanya nama tampilan, tidak dipakai untuk otentikasi
 		emailVerified = true
 	}
-	if nama == "" {
-		nama = strings.Split(email, "@")[0]
+
+	// Hanya email yang sudah terdaftar yang boleh masuk; akun tidak dibuat otomatis
+	user, err := repository.FindUserByEmail(email)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// 403, bukan 401: frontend menganggap 401 sebagai sesi habis dan memuat ulang halaman login
+		return c.Status(fiber.StatusForbidden).JSON(model.Response{
+			Message: "Email belum terdaftar. Gunakan email yang sudah terdaftar atau buat akun terlebih dahulu.",
+		})
 	}
-
-	// Cari apakah user dengan email tersebut sudah terdaftar
-	user, _ := repository.FindUserByIdentifier(email)
-	if user == nil {
-		// Tentukan username: ambil nama pengguna (bukan email agar tidak kepanjangan)
-		candidateUsername := strings.TrimSpace(nama)
-		if candidateUsername == "" {
-			candidateUsername = strings.Split(email, "@")[0]
-		}
-
-		// Pastikan username unik di database
-		finalUsername := candidateUsername
-		counter := 1
-		for {
-			existing, _ := repository.FindUserByUsername(finalUsername)
-			if existing == nil {
-				break
-			}
-			counter++
-			finalUsername = fmt.Sprintf("%s%d", candidateUsername, counter)
-		}
-
-		// User belum ada -> Otomatis buat akun baru di database tanpa perlu ngetik apa pun!
-		// Password digenerate secara acak di server untuk menjaga integritas database
-		randomBytes := make([]byte, 16)
-		_, _ = rand.Read(randomBytes)
-		randomPassword := hex.EncodeToString(randomBytes) + "!Aa1"
-
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(randomPassword), bcrypt.DefaultCost)
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
-				Message: "gagal memproses akun Google baru",
-			})
-		}
-
-		newUser := model.User{
-			Nama:          nama,
-			Username:      finalUsername, // Mengambil nama pengguna agar username tidak kepanjangan
-			Email:         email,
-			Password:      string(hashedPassword),
-			HasPassword:   false,
-			EmailVerified: emailVerified,
-			Role:          "mahasiswa",
-		}
-
-		if err := repository.CreateUser(&newUser); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
-				Message: "gagal mendaftarkan akun Google baru",
-				Error:   err.Error(),
-			})
-		}
-		// Pastikan has_password tersimpan false (mengatasi default:true pada GORM saat Create)
-		_ = repository.UpdateUserHasPassword(newUser.ID, false)
-		newUser.HasPassword = false
-		user = &newUser
-	} else if emailVerified && !user.EmailVerified && strings.EqualFold(user.Email, email) {
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(model.Response{
+			Message: "terjadi gangguan saat memeriksa akun, silakan coba lagi",
+		})
+	}
+	if emailVerified && !user.EmailVerified {
 		// Google sudah membuktikan email ini milik pengguna, jadi tandai terverifikasi agar lupa password bisa dipakai
 		if err := repository.SetVerifiedEmail(user.ID, user.Email); err == nil {
 			user.EmailVerified = true

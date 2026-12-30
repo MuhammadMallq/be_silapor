@@ -85,8 +85,6 @@ definitions:
     properties:
       email:
         type: string
-      nama:
-        type: string
       token:
         type: string
     type: object
@@ -324,8 +322,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Memverifikasi access token Google (tokeninfo) lalu login atau membuat
-        akun mahasiswa
+      description: Memverifikasi access token Google (tokeninfo) lalu login ke akun
+        dengan email tersebut; email yang belum terdaftar ditolak
       parameters:
       - description: Request body
         in: body
@@ -346,6 +344,10 @@ paths:
             $ref: '#/definitions/model.Response'
         "401":
           description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/model.Response'
       summary: Login dengan Google

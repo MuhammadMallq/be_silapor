@@ -107,5 +107,4 @@ type AdminResetPasswordRequest struct {
 type GoogleAuthRequest struct {
 	Token string `json:"token"`
 	Email string `json:"email,omitempty"`
-	Nama  string `json:"nama,omitempty"`
 }
